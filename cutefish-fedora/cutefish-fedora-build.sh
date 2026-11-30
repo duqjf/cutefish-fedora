@@ -4,7 +4,8 @@
 # Debian 13), com as dependências traduzidas para o dnf via pkgconfig().
 #
 # Uso:
-#   ./cutefish-fedora-build.sh prep        # configs da pasta fedora-reinstall (sudo)
+#   ./cutefish-fedora-build.sh prep        # configs da pasta fedora-reinstall + codecs (sudo)
+#   ./cutefish-fedora-build.sh codecs      # só RPM Fusion e FFmpeg completo, sem as configs pessoais (sudo)
 #   ./cutefish-fedora-build.sh deps        # instala dependências (sudo)
 #   ./cutefish-fedora-build.sh clone       # clona/atualiza os repositórios (forks de repos.conf)
 #   ./cutefish-fedora-build.sh sync        # atualiza tudo e faz rebase dos forks no main do upstream
@@ -17,10 +18,11 @@
 # Variáveis:
 #   SRC=~/cutefish        onde clonar
 #   WITH_DM=1             usa cutefish-dm (0 = SDDM)
-#   WITH_QT=1             compila qt-plugins (tema para apps Qt)
+#   WITH_QT=0             1 = compila qt-plugins (tema para apps Qt)
 #   WITH_TERMINAL=1       compila o terminal (padrão). A libghostty-vt vem do nightly
 #                         do Debian como RPM (reef-fedora.sh ghostty-vt), sem Zig
 #   JOBS=$(nproc)
+#   FORKS=1               usa os forks de repos.conf (0 = tudo de github.com/cutefishos)
 #   FORK_BASE=https://github.com/USUARIO   sobrepõe o FORK_BASE do repos.conf
 #   REINSTALL_DIR=../fedora-reinstall           pasta com comum.sh e configs/
 #   HIBERNATE=0|1         prep: ativa a hibernação com o configure_hibernation do comum.sh
@@ -35,6 +37,7 @@ WITH_DM=${WITH_DM:-1}
 WITH_QT=${WITH_QT:-0}
 WITH_TERMINAL=${WITH_TERMINAL:-1}
 WITH_REEF=${WITH_REEF:-1}
+FORKS=${FORKS:-1}
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 GH=https://github.com/cutefishos
 
@@ -74,7 +77,7 @@ checkout_keep() {  # DIR REF: checkout destacado sem perder edições
 declare -A FORK_BRANCH=()
 load_manifest() {
   local f=$HERE/repos.conf name branch base=
-  [[ -f $f ]] || return 0
+  [[ $FORKS == 1 && -f $f ]] || return 0
   while read -r name branch _; do
     [[ -z $name || $name == \#* ]] && continue
     if [[ $name == FORK_BASE=* ]]; then base=${name#FORK_BASE=}; continue; fi
@@ -143,24 +146,8 @@ prep() {
 
   log "dnf.conf (downloads paralelos, defaultyes)"
   sudo install -m 0644 "$CONFIG_DIR/system/dnf.conf" /etc/dnf/dnf.conf
-  sudo dnf install -y dnf5-plugins curl
 
-  log "RPM Fusion + OpenH264, antes do build"
-  local rel; rel=$(rpm -E %fedora)
-  sudo dnf install -y \
-    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${rel}.noarch.rpm" \
-    "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${rel}.noarch.rpm"
-  sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
-  sudo dnf upgrade --refresh -y
-
-  log "FFmpeg completo e VA-API (o Cutefish vai linkar contra ele)"
-  sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || sudo dnf install -y ffmpeg
-  sudo dnf install -y ffmpeg-libs ffmpeg-devel libva libva-utils
-  if grep -qs 0x8086 /sys/class/drm/card*/device/vendor; then
-    sudo dnf swap -y libva-intel-media-driver intel-media-driver --allowerasing ||
-      sudo dnf install -y intel-media-driver
-    sudo dnf install -y libva-intel-driver
-  fi
+  codecs
 
   log "keyd v2.6.0 + Caps Lock (configs/system/capslock.conf)"
   sudo dnf install -y gcc make git
@@ -198,6 +185,30 @@ prep() {
     log "Hibernação (swapfile, resume=, dracut, SELinux swapfile_t)"
     sudo dnf install -y btrfs-progs policycoreutils-python-utils
     configure_hibernation
+  fi
+}
+
+# RPM Fusion e FFmpeg completo antes do build: sem eles o video-player (mpv) não
+# compila e o Cutefish linka contra o ffmpeg-free. Não depende da fedora-reinstall.
+codecs() {
+  [[ $EUID -ne 0 ]] || { echo "Rode como usuário normal; o script chama o sudo."; exit 1; }
+  sudo dnf install -y dnf5-plugins curl
+
+  log "RPM Fusion + OpenH264, antes do build"
+  local rel; rel=$(rpm -E %fedora)
+  sudo dnf install -y \
+    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${rel}.noarch.rpm" \
+    "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${rel}.noarch.rpm"
+  sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
+  sudo dnf upgrade --refresh -y
+
+  log "FFmpeg completo e VA-API (o Cutefish vai linkar contra ele)"
+  sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || sudo dnf install -y ffmpeg
+  sudo dnf install -y ffmpeg-libs ffmpeg-devel libva libva-utils
+  if grep -qs 0x8086 /sys/class/drm/card*/device/vendor; then
+    sudo dnf swap -y libva-intel-media-driver intel-media-driver --allowerasing ||
+      sudo dnf install -y intel-media-driver
+    sudo dnf install -y libva-intel-driver
   fi
 }
 
@@ -280,7 +291,15 @@ update_repos() {
       update_fork "$r" "${FORK_BRANCH[$r]}"
     elif [[ -d $r/.git ]]; then
       # Pode estar fixado num commit (pin do Reef): volta para a ponta e o pin refaz.
-      log "Atualizando $r"; git -C "$r" fetch -q origin && checkout_keep "$SRC/$r" origin/HEAD
+      # Com FORKS=0, um clone que já foi de fork (tem "upstream") segue o cutefishos;
+      # a branch do fork fica intacta.
+      local rem=origin
+      if git -C "$r" remote get-url upstream >/dev/null 2>&1; then
+        rem=upstream; git -C "$r" remote set-url upstream "$GH/$r"
+      fi
+      log "Atualizando $r"; git -C "$r" fetch -q "$rem"
+      git -C "$r" remote set-head "$rem" -a >/dev/null
+      checkout_keep "$SRC/$r" "$rem/HEAD"
     elif git ls-remote --exit-code "$GH/$r" HEAD >/dev/null 2>&1; then
       log "Clonando $r"; git clone -q "$GH/$r"
     else
@@ -522,11 +541,11 @@ DESK
 }
 
 case ${1:-} in
-  prep) prep ;; deps) deps ;; clone) clone ;; sync) sync ;; build) build ;; session) session ;;
+  prep) prep ;; codecs) codecs ;; deps) deps ;; clone) clone ;; sync) sync ;; build) build ;; session) session ;;
   reef) SRC=$SRC "$HERE/reef-fedora.sh" package && SRC=$SRC "$HERE/reef-fedora.sh" install ;;
   all) prep; deps; clone; build; session
        if [[ $WITH_REEF == 1 ]]; then
          SRC=$SRC "$HERE/reef-fedora.sh" package && SRC=$SRC "$HERE/reef-fedora.sh" install
        fi ;;
-  *) sed -n '2,30p' "$0"; exit 1 ;;
+  *) sed -n '2,31p' "$0"; exit 1 ;;
 esac
