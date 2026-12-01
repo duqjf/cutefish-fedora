@@ -90,6 +90,24 @@ load_manifest() {
 fork_url() { [[ -z ${FORK_BASE:-} ]] || echo "$FORK_BASE/$1"; }
 reachable() { [[ -n $1 ]] && git ls-remote --exit-code "$1" HEAD >/dev/null 2>&1; }
 
+# A branch local e a do fork divergem sempre que uma delas foi rebaseada sobre um
+# upstream mais novo e a outra não (um 'sync' sem PUSH=1, ou um sync em outra
+# máquina). Compara os patches, não os hashes: se um lado já tem todos os patches
+# do outro, fica esse lado, sem aviso. Só avisa quando cada lado tem patch próprio.
+reconcile_fork() {
+  local r=$1 b=$2 d=$3 only_fork only_local
+  read -r only_fork only_local < <(git -C "$d" rev-list --left-right --count --cherry-pick "origin/$b...$b")
+  if ((only_fork == 0)); then
+    echo "  $r: a branch $b local já tem os patches do fork, rebaseados sobre um upstream mais novo; mantive a local"
+  elif ((only_local == 0)); then
+    git -C "$d" reset -q --keep "origin/$b"
+    echo "  $r: o fork já tem os patches da branch $b local, rebaseados sobre um upstream mais novo; atualizei a local"
+  else
+    echo "  AVISO $r: a branch $b local e a do fork têm patches diferentes; mantive a local. Compare com:" >&2
+    echo "    git -C $d log --oneline --left-right --cherry-pick origin/$b...$b" >&2
+  fi
+}
+
 # Repositório com fork: origin = seu fork, upstream = cutefishos, e o checkout fica
 # na branch local (não destacado), para você commitar nela.
 update_fork() {
@@ -110,8 +128,7 @@ update_fork() {
     git -C "$d" checkout -q "$b"
     if [[ $(git -C "$d" remote get-url origin) != "$up" ]] &&
        git -C "$d" show-ref -q --verify "refs/remotes/origin/$b"; then
-      git -C "$d" merge -q --ff-only "origin/$b" 2>/dev/null ||
-        echo "  AVISO $r: a branch $b local e a do fork divergiram; mantive a local (veja 'git -C $d status')" >&2
+      git -C "$d" merge -q --ff-only "origin/$b" 2>/dev/null || reconcile_fork "$r" "$b" "$d"
     fi
   elif git -C "$d" show-ref -q --verify "refs/remotes/origin/$b"; then
     git -C "$d" checkout -q -b "$b" --track "origin/$b"
@@ -324,6 +341,10 @@ sync_forks() {
       if [[ ${PUSH:-0} == 1 ]]; then
         if [[ $(git -C "$d" remote get-url origin) == "$GH/$r" ]]; then
           echo "  $r: origin ainda é o upstream; defina FORK_BASE em repos.conf para enviar" >&2
+        elif git -C "$d" show-ref -q --verify "refs/remotes/origin/$b" &&
+             [[ $(git -C "$d" rev-list --count --cherry-pick --left-only "origin/$b...$b") != 0 ]]; then
+          # O push reescreve a branch do fork: não envia se ela tem patch que a local não tem.
+          echo "  AVISO $r: o fork tem patches que a branch $b local não tem; não enviei" >&2
         else
           git -C "$d" push -q -u --force-with-lease origin "$b" && echo "  $r: enviado para o fork"
         fi

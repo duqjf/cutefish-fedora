@@ -85,7 +85,7 @@ O [`repos.conf`](cutefish-fedora/repos.conf) lista os repositórios que vêm de 
 Para mexer no código:
 
 1. Edite em `$SRC/<repo>` e commite na branch `fedora`. Se o repositório ainda não tiver fork, crie o fork no GitHub e acrescente uma linha ao `repos.conf`.
-2. Traga o upstream com `./cutefish-fedora-build.sh sync` (ou `PUSH=1 ./cutefish-fedora-build.sh sync` para enviar aos forks). Se o rebase der conflito, nada muda e o script mostra o comando para resolver à mão.
+2. Traga o upstream com `./cutefish-fedora-build.sh sync` (ou `PUSH=1 ./cutefish-fedora-build.sh sync` para enviar aos forks). Se o rebase der conflito, nada muda e o script mostra o comando para resolver à mão. Um `sync` sem `PUSH=1` deixa a branch local rebaseada e a do fork para trás. Na próxima atualização o script compara os patches, não os hashes, e fica com o lado que tem todos eles. Só avisa, e não envia, quando cada lado tem um patch que o outro não tem.
 3. Recompile com `./cutefish-fedora-build.sh build`.
 
 Edições não commitadas nunca se perdem no `clone`, no `sync` ou no `pin`. Elas ficam no stash durante a troca de commit e depois são reaplicadas. Se conflitarem, continuam no `git stash list`.
