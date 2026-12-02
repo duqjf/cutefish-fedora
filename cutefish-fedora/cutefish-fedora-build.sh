@@ -12,7 +12,8 @@
 #                                          # (PUSH=1 também envia as branches dos forks)
 #   ./cutefish-fedora-build.sh build       # compila e instala em /usr (sudo)
 #   ./cutefish-fedora-build.sh session     # serviços de runtime + login
-#   ./cutefish-fedora-build.sh reef        # RPM do Reef a partir do .deb oficial (reef-fedora.sh)
+#   ./cutefish-fedora-build.sh reef        # RPM do Reef a partir do .deb oficial (reef-fedora.sh),
+#                                          # só se o nightly for mais novo que o instalado (FORCE=1 refaz)
 #   ./cutefish-fedora-build.sh all         # tudo acima, em ordem
 #
 # Variáveis:
@@ -563,10 +564,8 @@ DESK
 
 case ${1:-} in
   prep) prep ;; codecs) codecs ;; deps) deps ;; clone) clone ;; sync) sync ;; build) build ;; session) session ;;
-  reef) SRC=$SRC "$HERE/reef-fedora.sh" package && SRC=$SRC "$HERE/reef-fedora.sh" install ;;
+  reef) SRC=$SRC "$HERE/reef-fedora.sh" update ;;
   all) prep; deps; clone; build; session
-       if [[ $WITH_REEF == 1 ]]; then
-         SRC=$SRC "$HERE/reef-fedora.sh" package && SRC=$SRC "$HERE/reef-fedora.sh" install
-       fi ;;
-  *) sed -n '2,31p' "$0"; exit 1 ;;
+       if [[ $WITH_REEF == 1 ]]; then SRC=$SRC "$HERE/reef-fedora.sh" update; fi ;;
+  *) sed -n '2,32p' "$0"; exit 1 ;;
 esac

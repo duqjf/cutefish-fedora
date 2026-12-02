@@ -8,6 +8,8 @@
 #                              (PIN_REPOS="a b" ou PIN_REPOS=all para fixar outros)
 #   ./reef-fedora.sh package   # baixa, verifica, compila ICU 76 e gera os RPMs
 #   ./reef-fedora.sh install   # repositório local + dnf install cutefish-reef
+#   ./reef-fedora.sh update    # package + install só se o nightly for mais novo que o instalado
+#                              (FORCE=1 refaz mesmo assim)
 #   ./reef-fedora.sh check     # lista bibliotecas que o Reef pede e o Fedora não tem
 #   ./reef-fedora.sh ghostty-vt  # libghostty-vt do nightly como RPM (para o terminal)
 #
@@ -106,8 +108,10 @@ PY
 py() { python3 -I "$REPOPY" "$@"; }
 
 # Baixa InRelease, verifica a assinatura e o Packages da arquitetura.
+declare -A FETCHED=()
 fetch_index() {  # base keyfile nome
   local base=$1 key=$2 name=$3 d=$WORK/index/$3
+  [[ -n ${FETCHED[$name]:-} ]] && return 0  # já baixado nesta execução
   mkdir -p "$d"
   [[ -s $d/keyring.gpg ]] || gpg --dearmor < "$key" > "$d/keyring.gpg"
   curl -fsSL -o "$d/InRelease" "$base/dists/$SUITE/InRelease"
@@ -126,6 +130,7 @@ fetch_index() {  # base keyfile nome
   curl -fsSL -o "$d/Packages" "$base/dists/$SUITE/main/binary-$ARCH/Packages"
   local want; want=$(py packages-sha256 "$d/Release" "main/binary-$ARCH/Packages")
   [[ -n $want && $(py sha256 "$d/Packages") == "$want" ]] || die "Packages de $base não confere com o Release"
+  FETCHED[$name]=1
 }
 
 fetch_deb() {  # base nome pacote -> caminho do .deb
@@ -388,6 +393,40 @@ install_rpms() {
   echo "Abra um .dmg ou .app no Files. Se algo falhar: journalctl --user -b | grep -i reef"
 }
 
+# Versões do nightly no formato VERSION-RELEASE do RPM, sem o %{dist}:
+# cutefish-reef e cutefish-webkit, uma por linha.
+nightly_vr() {
+  local rv wv
+  rv=$(py pick "$WORK/index/reef/Packages" cutefish-reef | head -1)
+  wv=$(py pick "$WORK/index/debian/Packages" cutefish-webkit | head -1)
+  printf '%s-1.fedora\n%s-%s.fedora\n' "$rv" "${wv%-*}" "${wv##*-}"
+}
+
+# Só gera e instala os RPMs se o nightly tiver Reef ou WebKit diferente do instalado.
+# Se os RPMs dessa versão já foram gerados (install falhou antes), só instala.
+update() {
+  fetch_index "$DEBIAN_REPO" "$KEY_DEBIAN" debian
+  fetch_index "$REEF_REPO" "$KEY_REEF" reef
+  local want have dist arch pkgs=(cutefish-reef cutefish-webkit) i stale=0 built=1
+  mapfile -t want < <(nightly_vr)
+  dist=$(rpm -E '%{?dist}'); arch=$(uname -m)
+  for i in 0 1; do
+    have=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "${pkgs[i]}" 2>/dev/null || true)
+    [[ $have == "${want[i]}$dist" ]] || { stale=1; echo "  ${pkgs[i]}: instalado ${have:-nenhum}, nightly ${want[i]}$dist"; }
+    [[ -s $WORK/rpmbuild/RPMS/$arch/${pkgs[i]}-${want[i]}$dist.$arch.rpm ]] || built=0
+  done
+  if ((!stale)) && [[ ${FORCE:-0} != 1 ]]; then
+    log "Reef e WebKit já estão na versão do nightly; nada a fazer (FORCE=1 refaz)"
+    return 0
+  fi
+  if ((built)) && [[ ${FORCE:-0} != 1 ]]; then
+    log "RPMs desta versão já gerados; só instalando"
+  else
+    package
+  fi
+  install_rpms
+}
+
 # libghostty-vt (estática, só para compilar o terminal). O upstream compila com Zig;
 # o nightly do Debian já traz o resultado como cutefish-ghostty-vt-dev, assinado no
 # mesmo repositório. Reempacotar evita instalar o Zig e usa a mesma versão do Debian.
@@ -429,7 +468,7 @@ SPEC
 }
 
 case ${1:-} in
-  pin) pin ;; package) package ;; install) install_rpms ;;
+  pin) pin ;; package) package ;; install) install_rpms ;; update) update ;;
   ghostty-vt) ghostty_vt ;;
   check) check_report ;;
   fetch)  # só baixa e verifica (não precisa de dnf); útil para testar fora do Fedora
@@ -441,5 +480,5 @@ case ${1:-} in
     rv=$(py pick "$WORK/index/reef/Packages" cutefish-reef | head -1)
     wv=$(py pick "$WORK/index/debian/Packages" cutefish-webkit | head -1)
     write_spec "$rv" "${wv%-*}" "${wv##*-}" ;;
-  *) sed -n '2,17p' "$0"; exit 1 ;;
+  *) sed -n '2,19p' "$0"; exit 1 ;;
 esac
