@@ -25,8 +25,6 @@ As duas primeiras perguntas têm opções de linha de comando que as pulam:
 | `--reinstall` | Instala também a [`fedora-reinstall`](fedora-reinstall/README.md), com os programas e as configurações pessoais. É o padrão. |
 | `--sem-reinstall` | Instala só o Cutefish e o Reef. |
 
-Com a fedora-reinstall, o script sempre pergunta se deve ativar a hibernação e instalar a nightly do navegador Ardia. Essas duas não têm opção de linha de comando.
-
 Mesmo no modo original, o build aplica os ajustes sem os quais o Cutefish não funciona no Fedora: o grupo `wheel` no lugar do `sudo`, o PAM do login no formato do Fedora, os rótulos do SELinux e o `graphical-session.target` para os portais.
 
 Sem a fedora-reinstall, antes do build entram só o RPM Fusion e o FFmpeg completo, de que o player de vídeo precisa. Com ela, entram também as configurações pessoais que não dependem do KDE. No fim, a fedora-reinstall roda com `--cutefish`.
