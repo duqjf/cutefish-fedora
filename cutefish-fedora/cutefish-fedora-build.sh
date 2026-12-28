@@ -11,6 +11,7 @@
 #   ./cutefish-fedora-build.sh sync        # atualiza tudo e faz rebase dos forks no main do upstream
 #                                          # (PUSH=1 também envia as branches dos forks)
 #   ./cutefish-fedora-build.sh build       # compila e instala em /usr (sudo)
+#   ./cutefish-fedora-build.sh computer-use  # só o servidor MCP (requer o toolkit instalado)
 #   ./cutefish-fedora-build.sh pam         # repara apenas o PAM do Cutefish
 #   ./cutefish-fedora-build.sh check       # verifica PAM e arquivos da sessão, sem sudo
 #   ./cutefish-fedora-build.sh session     # serviços de runtime + login
@@ -236,7 +237,7 @@ codecs() {
 deps() {
   log "Ferramentas de build"
   sudo dnf install -y git cmake ninja-build pkgconf-pkg-config clang gcc-c++ \
-    python3 gettext curl minisign gtk-update-icon-cache cargo rust
+    python3 gettext curl minisign gtk-update-icon-cache
 
   log "Bibliotecas (por módulo pkg-config, como o guia sugere para Fedora)"
   local pcs=(
@@ -405,20 +406,6 @@ skip() {
   return 1
 }
 
-# Servidor MCP do computer-use (Rust). O .cargo/config.toml do repositório compila
-# offline com os crates do Debian; o Fedora não tem as mesmas versões (jpeg-encoder
-# 0.6), então o cargo roda fora da pasta, para não ler esse arquivo, e usa o crates.io.
-# O compositor só confia no binário em /usr/bin/cutefish-computer-use.
-build_computer_use() {
-  local r=cutefish-computer-use
-  log "Compilando $r"
-  (cd "$SRC/build" && cargo build --release --manifest-path "$SRC/$r/Cargo.toml" --target-dir "$SRC/build/$r")
-  rm -f "$SRC/$r/Cargo.lock"
-  sudo install -m 0755 "$SRC/build/$r/release/$r" /usr/bin/$r
-  sudo restorecon /usr/bin/cutefish-computer-use
-  register_computer_use
-}
-
 # Registra o servidor no Claude Code (escopo do usuário), se ele estiver instalado.
 register_computer_use() {
   command -v claude >/dev/null 2>&1 || { echo "  Claude Code não encontrado; depois rode: claude mcp add -s user cutefish -- /usr/bin/cutefish-computer-use"; return 0; }
@@ -512,7 +499,6 @@ install_with_fedora_pam() (
 
 build_one() {
   local r=$1
-  if [[ $r == cutefish-computer-use ]]; then build_computer_use; return; fi
   log "Compilando $r"
   if [[ $r == cutefish-core ]]; then
     # A pasta /Applications pertence ao grupo de administradores, que no código é o
@@ -535,6 +521,7 @@ build_one() {
   if [[ -s $manifest ]]; then
     awk '/^\/(usr|etc)\// {print}' "$manifest" | sudo restorecon -i -f -
   fi
+  if [[ $r == cutefish-computer-use ]]; then register_computer_use; fi
 }
 
 build() {
@@ -621,6 +608,7 @@ DESK
 }
 
 case ${1:-} in
+  computer-use) build_one cutefish-computer-use ;;
   pam) repair_pam ;;
   check)
     check_pam_base
@@ -637,5 +625,5 @@ case ${1:-} in
   all) prep; deps; clone; build
        if [[ $WITH_REEF == 1 ]]; then SRC=$SRC "$HERE/reef-fedora.sh" update; fi
        session ;;
-  *) sed -n '2,34p' "$0"; exit 1 ;;
+  *) sed -n '2,35p' "$0"; exit 1 ;;
 esac

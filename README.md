@@ -41,6 +41,7 @@ Sem a fedora-reinstall, antes do build entram só o RPM Fusion e o FFmpeg comple
 | `clone` | Clona ou atualiza os repositórios em `$SRC`. Com o Reef, fixa o `cutefish-toolkit` no commit do nightly do Debian. Baixa o Skia e o PDFium nas revisões fixadas. |
 | `sync` | Atualiza os repositórios, faz rebase da branch de cada fork sobre o upstream e atualiza o Skia e o PDFium nas revisões fixadas pelo toolkit e pelo framework. Com `PUSH=1`, envia as branches para os forks. |
 | `build` | Compila e instala em `/usr` na ordem do `docs/building.md`, mais o clock, o disk-utility e o computer-use. O computer-use é registrado no Claude Code, se ele estiver instalado. Grava o PAM do login e restaura os rótulos do SELinux. |
+| `computer-use` | Compila e instala apenas o servidor MCP em C++ com CMake e o registra no Claude Code, se disponível. Requer o Cutefish Toolkit instalado. |
 | `check` | Confere o authselect, os quatro arquivos PAM do Cutefish e os executáveis da sessão, sem alterar o sistema. |
 | `pam` | Reinstala os modelos locais de login e desbloqueio, sem recompilar nem reiniciar a sessão. Com `WITH_DM=0`, só modifica o desbloqueio. |
 | `session` | Ativa os serviços, cria `/Applications` (grupo `wheel`) e o target de sessão dos portais. Configura o login (`cutefish-dm` ou SDDM) e põe o boot em modo gráfico. |
