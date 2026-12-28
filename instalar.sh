@@ -78,7 +78,7 @@ fi
 export FORKS=1
 [[ $MODE == original ]] && FORKS=0
 export WITH_REEF=${WITH_REEF:-1}
-# A hibernação fica com a fedora-reinstall (antes da troca do GRUB pelo systemd-boot).
+# A hibernação fica com a fedora-reinstall.
 export HIBERNATE=0
 
 echo
@@ -112,7 +112,6 @@ fi
 "$BUILD" deps
 "$BUILD" clone
 "$BUILD" build
-"$BUILD" session
 if [[ $WITH_REEF == 1 ]]; then
   "$BUILD" reef
 fi
@@ -125,4 +124,5 @@ if ((WITH_REINSTALL)); then
   bash "$REINSTALL" "${opts[@]}"
 fi
 
+"$BUILD" session
 log 'Instalação concluída. Reinicie para entrar no Cutefish.'

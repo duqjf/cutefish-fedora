@@ -22,7 +22,7 @@ No Fedora, o desktop vem de `XDG_CURRENT_DESKTOP` (Cutefish ou, por padrão, KDE
 5. Instala os codecs e os pacotes do sistema, antes dos aplicativos, para que eles já usem o FFmpeg completo.
 6. No Fedora, gera e instala o RPM do Obsidian com seu atualizador; depois instala o keyd, o Fn Lock, as fontes e as configurações do KDE.
 7. Ativa a hibernação, se escolhida.
-8. Se houver GRUB, troca pelo systemd-boot. Fica por último para que uma falha não impeça o resto; o `resume=` da etapa anterior é levado para o systemd-boot.
+8. No Arch ou com `MIGRATE_SYSTEMD_BOOT=1` no Fedora, se houver GRUB, instala o systemd-boot. Fica por último para que uma falha não impeça o resto; o `resume=` da etapa anterior é levado para o systemd-boot.
 
 ## Estrutura
 
@@ -54,12 +54,12 @@ O script adiciona `~/.local/bin` ao `PATH` no `~/.bashrc` se ainda não estiver 
 - **Caps Lock:** a regra do keyd está em `configs/system/capslock.conf`. Para desativar: `sudo systemctl disable --now keyd.service`.
 - **Fn Lock ASUS:** `options asus_wmi fnlock_default=N`, aplicado só em hardware ASUS.
 - **Edge:** copia o lançador para `~/.local/share/applications/` e acrescenta `--enable-gpu-rasterization --use-gl=angle --use-angle=gl --enable-features=AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoEncoder` a todas as ações. Confira em `edge://gpu` e `edge://media-internals`.
-- **systemd-boot no lugar do GRUB:** automático quando o GRUB está instalado, como nesta máquina. Só acontece em UEFI, com Secure Boot desativado (o systemd-boot das distros não é assinado) e ESP de pelo menos 500 MiB; caso contrário, o GRUB fica e o script avisa. A linha de comando atual vai para `/etc/kernel/cmdline`.
-  - Fedora: instala `systemd-boot-unsigned`, grava `/etc/kernel/install.conf` (`layout=bls`, `BOOT_ROOT` = ESP) e roda `kernel-install` em cada kernel, que copia kernel e initramfs para a ESP.
+- **systemd-boot no lugar do GRUB:** automático no Arch. O Fedora mantém o bootloader atual por padrão. Para migrar, use `MIGRATE_SYSTEMD_BOOT=1 bash reinstalar-fedora.sh`. Só acontece em UEFI, com Secure Boot desativado (o systemd-boot das distros não é assinado) e ESP de pelo menos 500 MiB; caso contrário, o GRUB fica e o script avisa. A linha de comando atual vai para `/etc/kernel/cmdline`.
+  - Fedora: instala `systemd-boot-unsigned`, grava `/etc/kernel/install.conf` (`layout=bls`, `BOOT_ROOT` = ESP) e roda `kernel-install` em cada kernel, que copia kernel e initramfs para a ESP. Mantém os pacotes e entradas do GRUB e do shim.
   - Arch: os presets do mkinitcpio passam a gerar uma UKI por kernel em `EFI/Linux` (só o preset `default`, para caber na ESP), com o hook `microcode`.
   - A ordem de boot só muda depois que as entradas existem; se algo falhar antes, o GRUB continua funcionando.
-  - Remove os pacotes do GRUB, do shim, o `os-prober` e o `grubby` só se nenhum outro pacote depender deles (`rpm -e --test`; no Arch, `pacman -Rn`), sem levar dependências junto. O `grubby` fica se o `akmods` (NVIDIA) estiver instalado.
-  - Apaga os restos: binários do GRUB e do shim na ESP, `/boot/grub*`, `/boot/loader` e initramfs antigos da `/boot`, `/etc/default/grub` e as entradas da firmware que apontam para o GRUB ou o shim. Kernels da `/boot`, `EFI/Microsoft` e `EFI/systemd` ficam intactos. Ativa `systemd-boot-update.service`.
+  - Apenas no Arch, remove os pacotes do GRUB e o `os-prober` com `pacman -Rn`.
+  - Apenas no Arch, apaga os restos: binários do GRUB e do shim na ESP, `/boot/grub*`, `/boot/loader` e initramfs antigos da `/boot`, `/etc/default/grub` e as entradas da firmware que apontam para o GRUB ou o shim. Kernels da `/boot`, `EFI/Microsoft` e `EFI/systemd` ficam intactos. Ativa `systemd-boot-update.service`.
   - O systemd-boot detecta sozinho um Windows na mesma ESP. Se o Windows estiver em outra ESP, o script avisa; inicie-o pelo menu de boot da firmware.
 - **Hibernação (opcional):** igual a esta máquina. Cria um swapfile com o tamanho da RAM + 2 GiB (no Btrfs, `/swap/swapfile` em um subvolume próprio, criado com `btrfs filesystem mkswapfile`; em ext4/XFS, `/swapfile`) e o adiciona ao `fstab` com prioridade 0, abaixo do zram. Acrescenta `resume=UUID=… resume_offset=…` ao kernel (`/etc/kernel/cmdline` e entradas do systemd-boot; com GRUB, no GRUB, e a troca para o systemd-boot leva os parâmetros junto), ativa o resume no initramfs (módulo `resume` do dracut ou hook `resume` do mkinitcpio, desnecessário com o hook `systemd`) e regenera o initramfs. Instala `configs/system/hibernate.conf` (`HibernateDelaySec=60min`) e configura o PowerDevil para suspender e depois hibernar, além de hibernar com bateria crítica ou fraca. No Fedora, aplica o rótulo SELinux `swapfile_t`. Com Secure Boot ativo, o kernel bloqueia a hibernação, e o script avisa.
 - **Só no Fedora:** `dnf.conf` com `max_parallel_downloads=10` e `defaultyes=True`, e `dnf clean all` no final.

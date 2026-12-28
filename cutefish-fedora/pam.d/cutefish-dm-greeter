@@ -1,0 +1,13 @@
+#%PAM-1.0
+# Fedora: o greeter roda sem senha, como o usuário de sistema cutefish-greeter.
+auth     required    pam_succeed_if.so audit quiet_success user = cutefish-greeter
+auth     required    pam_permit.so
+account  required    pam_succeed_if.so audit quiet_success user = cutefish-greeter
+account  required    pam_permit.so
+password required    pam_deny.so
+session  required    pam_selinux.so close
+session  required    pam_loginuid.so
+session  required    pam_selinux.so open
+session  optional    pam_keyinit.so force revoke
+session  include     system-auth
+session  required    pam_env.so

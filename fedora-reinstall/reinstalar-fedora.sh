@@ -98,7 +98,7 @@ if (( ENABLE_HIBERNATION )); then
   configure_hibernation
 fi
 
-if grub_installed && esp="$(systemd_boot_preflight)"; then
+if [[ ${MIGRATE_SYSTEMD_BOOT:-0} == 1 ]] && grub_installed && esp="$(systemd_boot_preflight)"; then
   log 'Trocando o GRUB pelo systemd-boot'
   # Por ultimo: se falhar, todo o resto ja esta instalado.
   sudo dnf install -y systemd-boot-unsigned
@@ -115,24 +115,9 @@ if grub_installed && esp="$(systemd_boot_preflight)"; then
     die 'Entrada do systemd-boot nao criada; o GRUB continua como bootloader.'
   sudo bootctl install
 
-  # rpm -e --test garante que nenhum outro pacote depende dos removidos, e
-  # clean_requirements_on_remove=False impede que o dnf leve dependencias junto.
-  mapfile -t grub_packages < <(rpm -qa --qf '%{NAME}\n' 'grub2*' 'shim*' os-prober grub-customizer | sort -u)
-  if (( ${#grub_packages[@]} )); then
-    if sudo rpm -e --test "${grub_packages[@]}"; then
-      sudo dnf remove -y --setopt=clean_requirements_on_remove=False "${grub_packages[@]}"
-    else
-      warn "pacotes do GRUB mantidos, outros pacotes dependem deles: ${grub_packages[*]}"
-    fi
-  fi
-  if rpm -q grubby >/dev/null 2>&1; then
-    if sudo rpm -e --test grubby 2>/dev/null; then
-      sudo dnf remove -y --setopt=clean_requirements_on_remove=False grubby
-    else
-      warn 'grubby mantido: outro pacote depende dele (por exemplo, akmods do driver NVIDIA).'
-    fi
-  fi
-  finish_systemd_boot_migration "$esp"
+  # Mantenha o GRUB, o shim e as entradas da firmware como recuperação.
+  sudo systemctl enable systemd-boot-update.service
+  log 'systemd-boot instalado. GRUB e shim preservados.'
 fi
 
 log 'Limpando o cache do DNF'

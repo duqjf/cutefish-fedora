@@ -11,6 +11,8 @@
 #   ./cutefish-fedora-build.sh sync        # atualiza tudo e faz rebase dos forks no main do upstream
 #                                          # (PUSH=1 também envia as branches dos forks)
 #   ./cutefish-fedora-build.sh build       # compila e instala em /usr (sudo)
+#   ./cutefish-fedora-build.sh pam         # repara apenas o PAM do Cutefish
+#   ./cutefish-fedora-build.sh check       # verifica PAM e arquivos da sessão, sem sudo
 #   ./cutefish-fedora-build.sh session     # serviços de runtime + login
 #   ./cutefish-fedora-build.sh reef        # RPM do Reef a partir do .deb oficial (reef-fedora.sh),
 #                                          # só se o nightly for mais novo que o instalado (FORCE=1 refaz)
@@ -153,6 +155,7 @@ prep() {
   [[ -r $REINSTALL_DIR/comum.sh && -d $REINSTALL_DIR/configs ]] ||
     { echo "Não achei $REINSTALL_DIR/comum.sh e configs/. Ajuste REINSTALL_DIR."; exit 1; }
   local ourlog; ourlog=$(declare -f log)
+  # shellcheck disable=SC2034 # lido por comum.sh
   SCRIPT_DIR=$REINSTALL_DIR
   # shellcheck source=/dev/null
   . "$REINSTALL_DIR/comum.sh"
@@ -287,7 +290,7 @@ deps() {
     gnome-keyring gnome-keyring-pam xdg-desktop-portal xorg-x11-server-Xwayland \
     adwaita-icon-theme policycoreutils-python-utils mesa-dri-drivers mesa-vulkan-drivers PackageKit \
     google-noto-sans-fonts google-noto-emoji-fonts liberation-fonts \
-    glibc-locale-source libxcrypt dbus-tools
+    glibc-locale-source libxcrypt dbus-tools authselect fprintd-pam tar
   # glibc-locale-source = "locales" do Debian: o serviço cutefish-locales gera com
   # localedef os idiomas escolhidos em Ajustes (lê /usr/share/i18n/locales).
   # dbus-tools = dbus-send (o "dbus-bin" do Debian): o AppRuntime chama para o atalho de captura de tela.
@@ -363,6 +366,7 @@ sync() {
   update_repos
   log "Rebase dos forks sobre o upstream"
   sync_forks
+  fetch_dependencies
 }
 
 clone() {
@@ -372,6 +376,10 @@ clone() {
     # interno): o toolkit fica no mesmo commit. Os outros repositórios seguem o upstream.
     SRC=$SRC "$HERE/reef-fedora.sh" pin
   fi
+  fetch_dependencies
+}
+
+fetch_dependencies() {
   log "Baixando Skia e PDFium nas revisões fixadas"
   (cd cutefish-toolkit && ./scripts/fetch-skia.sh)
   (cd cutefish-framework && ./scripts/fetch-pdfium.sh)
@@ -407,6 +415,7 @@ build_computer_use() {
   (cd "$SRC/build" && cargo build --release --manifest-path "$SRC/$r/Cargo.toml" --target-dir "$SRC/build/$r")
   rm -f "$SRC/$r/Cargo.lock"
   sudo install -m 0755 "$SRC/build/$r/release/$r" /usr/bin/$r
+  sudo restorecon /usr/bin/cutefish-computer-use
   register_computer_use
 }
 
@@ -416,6 +425,90 @@ register_computer_use() {
   claude mcp get cutefish >/dev/null 2>&1 ||
     claude mcp add -s user cutefish -- /usr/bin/cutefish-computer-use
 }
+
+fail() { echo "ERRO: $*" >&2; exit 1; }
+
+check_pam_base() {
+  local stack
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  [[ $ID == fedora ]] || fail "Este instalador exige Fedora."
+  [[ $WITH_DM == 0 || $WITH_DM == 1 ]] || fail "Use WITH_DM=0 ou 1."
+  if ! rpm -q fprintd-pam >/dev/null; then
+    echo "AVISO: falta fprintd-pam para desbloqueio por digital. Instale com sudo dnf install fprintd-pam." >&2
+  fi
+  authselect check || fail "Revise a configuração do authselect antes de continuar."
+  for stack in system-auth password-auth postlogin; do
+    [[ -s /etc/pam.d/$stack ]] || fail "Falta /etc/pam.d/$stack."
+  done
+}
+
+check_session() {
+  local file
+  local -a programs=(/usr/bin/cutefish-{wayland-session,session,compositor} /usr/libexec/cutefish-auth-helper)
+  if [[ $WITH_DM == 1 ]]; then
+    programs+=(/usr/bin/cutefish-dm /usr/libexec/cutefish-dm-{helper,session})
+    [[ -s /usr/lib/systemd/system/cutefish-dm.service ]] || fail "Falta a unidade cutefish-dm.service."
+  fi
+  for file in "${programs[@]}"; do
+    [[ -x $file ]] || fail "Executável ausente: $file. Rode o build."
+  done
+  [[ -s /usr/share/wayland-sessions/cutefish-wayland.desktop ]] || fail "Falta a sessão Wayland."
+}
+
+# A troca por rename mantém cada serviço legível mesmo se a instalação parar.
+install_pam_file() (
+  local src=$1 dest=$2 tmp
+  tmp=$(sudo mktemp /etc/pam.d/.cutefish.XXXXXXXX)
+  trap 'sudo rm -f -- "$tmp"' EXIT
+  sudo install -Z -m 0644 -o root -g root "$src" "$tmp"
+  sudo mv -fT "$tmp" "$dest"
+  trap - EXIT
+  sudo restorecon "$dest"
+)
+
+pam_files() {
+  local action=$1 name src dest
+  local -a names=(cutefish-auth cutefish-auth-fingerprint)
+  if [[ $WITH_DM == 1 ]]; then names+=(cutefish-dm cutefish-dm-greeter); fi
+  for name in "${names[@]}"; do
+    src=$HERE/pam.d/$name
+    [[ -s $src ]] || fail "Falta $src."
+    if grep -Eq '^[^#]*(common-|@include|/etc/default/locale)' "$src"; then
+      fail "Regra do Debian em $src."
+    fi
+  done
+  for name in "${names[@]}"; do
+    src=$HERE/pam.d/$name
+    dest=/etc/pam.d/$name
+    if [[ $action == install ]]; then install_pam_file "$src" "$dest"; fi
+    cmp -s "$src" "$dest" || fail "$dest difere da configuração Fedora. Rode '$0 pam'."
+  done
+}
+
+repair_pam() {
+  check_pam_base
+  log "PAM do Cutefish para Fedora"
+  pam_files install
+}
+
+# O upstream instala regras de Debian. Só a árvore /usr sai do diretório
+# temporário. Uma falha nos próximos projetos não deixa o login quebrado.
+install_with_fedora_pam() (
+  local stage
+  stage=$(mktemp -d)
+  trap 'sudo rm -rf -- "$stage"' EXIT
+  sudo env DESTDIR="$stage" cmake --install "$SRC/build/$1"
+  [[ -d $stage/usr && ! -e $stage/usr/lib/pam.d && ! -e $stage/usr/etc ]] ||
+    fail "Layout inesperado no install de $1."
+  if [[ $1 == cutefish-dm ]]; then
+    sudo sed -i 's|^EnvironmentFile=-/etc/default/locale$|EnvironmentFile=-/etc/locale.conf|' \
+      "$stage/usr/lib/systemd/system/cutefish-dm.service"
+  fi
+  # Instala o PAM antes dos executáveis, inclusive numa atualização parcial.
+  pam_files install
+  sudo tar -C "$stage/usr" -cf - . | sudo tar -C /usr --no-overwrite-dir -xf -
+)
 
 build_one() {
   local r=$1
@@ -432,72 +525,33 @@ build_one() {
   cmake -S "$SRC/$r" -B "$SRC/build/$r" -G Ninja \
     -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
   cmake --build "$SRC/build/$r" --parallel "$JOBS"
-  sudo cmake --install "$SRC/build/$r"
+  case $r in
+    cutefish-dm|cutefish-compositor) install_with_fedora_pam "$r" ;;
+    *) sudo cmake --install "$SRC/build/$r" ;;
+  esac
   sudo ldconfig
+  # Limita a correção aos arquivos deste projeto, inclusive se o próximo falhar.
+  local manifest=$SRC/build/$r/install_manifest.txt
+  if [[ -s $manifest ]]; then
+    awk '/^\/(usr|etc)\// {print}' "$manifest" | sudo restorecon -i -f -
+  fi
 }
 
 build() {
+  check_pam_base
+  if [[ $WITH_DM == 1 ]]; then REQUIRED+=(cutefish-dm); fi
   for r in "${REQUIRED[@]}"; do
     [[ -d $SRC/$r ]] || { echo "Falta o repositório obrigatório $r. Rode: $0 clone"; exit 1; }
   done
   for r in "${ORDER[@]}" "${EXTRA[@]}"; do
     skip "$r" || build_one "$r"
   done
-  [[ -f /etc/pam.d/cutefish-dm ]] && fedora_dm_pam
-  # SELinux: arquivos instalados pelo cmake não recebem rótulo automaticamente.
-  log "Restaurando rótulos SELinux"
-  sudo restorecon -R /usr/bin /usr/lib /usr/lib64 /usr/libexec /usr/share /etc 2>/dev/null || true
-}
-
-# O cutefish-dm instala PAM com "@include common-*", que só existe no Debian: no Fedora
-# o login falharia. O compositor já troca por system-auth sozinho; aqui fazemos o mesmo
-# para o login e o greeter, no modelo do gdm-password / gdm-launch-environment.
-fedora_dm_pam() {
-  [[ -f /etc/pam.d/system-auth && ! -f /etc/pam.d/common-auth ]] || return 0
-  log "PAM do cutefish-dm no formato do Fedora (system-auth/password-auth)"
-  sudo tee /etc/pam.d/cutefish-dm >/dev/null <<'PAM'
-#%PAM-1.0
-# Fedora: gerado por cutefish-fedora-build.sh (o original usa common-* do Debian).
-auth     requisite   pam_nologin.so
-auth     required    pam_succeed_if.so user != root quiet_success
-auth     substack    password-auth
--auth    optional    pam_gnome_keyring.so
-auth     include     postlogin
-
-account  required    pam_nologin.so
-account  include     password-auth
-
-password substack    password-auth
--password optional   pam_gnome_keyring.so use_authtok
-
-session  required    pam_selinux.so close
-session  required    pam_loginuid.so
-session  required    pam_selinux.so open
-session  optional    pam_keyinit.so force revoke
-session  required    pam_namespace.so
-session  include     password-auth
--session optional    pam_gnome_keyring.so auto_start
-session  include     postlogin
-session  required    pam_env.so
-PAM
-  sudo tee /etc/pam.d/cutefish-dm-greeter >/dev/null <<'PAM'
-#%PAM-1.0
-# Fedora: o greeter roda sem senha, como o usuário de sistema cutefish-greeter.
-auth     required    pam_succeed_if.so audit quiet_success user = cutefish-greeter
-auth     required    pam_permit.so
-account  required    pam_succeed_if.so audit quiet_success user = cutefish-greeter
-account  required    pam_permit.so
-password required    pam_deny.so
-session  required    pam_selinux.so close
-session  required    pam_loginuid.so
-session  required    pam_selinux.so open
-session  optional    pam_keyinit.so force revoke
-session  include     system-auth
-session  required    pam_env.so
-PAM
+  pam_files verify
 }
 
 session() {
+  check_session
+  repair_pam
   log "Serviços"
   sudo systemctl enable --now NetworkManager bluetooth accounts-daemon upower udisks2 power-profiles-daemon || true
   # /Applications para apps Mac (Reef). No Fedora o grupo administrativo é wheel.
@@ -536,14 +590,19 @@ NoDisplay=true
 DESK
   sudo restorecon /usr/libexec/cutefish-fedora-session-target /usr/lib/systemd/user/cutefish-session.target || true
 
-  if [[ $WITH_DM == 1 && -d $SRC/cutefish-dm ]]; then
+  if [[ $WITH_DM == 1 ]]; then
     log "Login: cutefish-dm"
     # Como no docs/building.md: o greeter precisa da home (config e cache do toolkit).
     id cutefish-greeter >/dev/null 2>&1 || sudo useradd --system --user-group --create-home \
       --home-dir /var/lib/cutefish-greeter --shell /usr/sbin/nologin cutefish-greeter
+    local home
+    home=$(getent passwd cutefish-greeter | cut -d: -f6)
+    [[ $home == /var/lib/cutefish-greeter ]] || fail "Home inesperada do cutefish-greeter: $home"
+    sudo install -d -m 0700 -o cutefish-greeter -g "$(id -gn cutefish-greeter)" "$home"
+    sudo restorecon "$home"
     # A unit lê /etc/default/locale (Debian); no Fedora o idioma está em /etc/locale.conf.
     sudo install -d /etc/systemd/system/cutefish-dm.service.d
-    printf '[Service]\nEnvironmentFile=-/etc/locale.conf\n' |
+    printf '[Service]\nEnvironmentFile=\nEnvironmentFile=-/etc/locale.conf\n' |
       sudo tee /etc/systemd/system/cutefish-dm.service.d/fedora-locale.conf >/dev/null
     # O Fedora usa o kmscon no tty1 (o Debian usa getty). Em segundo plano ele ainda lê o
     # teclado e trava no zoom (Ctrl+- / Ctrl+=); o OnFailure sobe getty@tty1, que conflita
@@ -551,21 +610,32 @@ DESK
     printf '[Unit]\nConflicts=kmsconvt@tty1.service\nAfter=kmsconvt@tty1.service\n' |
       sudo tee /etc/systemd/system/cutefish-dm.service.d/fedora-kmscon.conf >/dev/null
     sudo systemctl daemon-reload
-    sudo systemctl disable gdm sddm lightdm 2>/dev/null || true
-    sudo systemctl enable cutefish-dm
+    sudo systemctl enable --force cutefish-dm.service
   else
     log "Login: SDDM (sessão 'Cutefish (Wayland)')"
     sudo dnf install -y sddm
-    sudo systemctl enable sddm
+    sudo systemctl enable --force sddm.service
   fi
   sudo systemctl set-default graphical.target
   echo "Pronto. Reinicie para entrar no Cutefish."
 }
 
 case ${1:-} in
+  pam) repair_pam ;;
+  check)
+    check_pam_base
+    pam_files verify
+    check_session
+    if [[ $WITH_DM == 1 ]]; then
+      id cutefish-greeter >/dev/null 2>&1 && [[ -d /var/lib/cutefish-greeter ]] ||
+        fail "Falta o usuário ou a pasta do greeter. Rode '$0 session'."
+    fi
+    echo "PAM e arquivos da sessão Cutefish conferidos."
+    ;;
   prep) prep ;; codecs) codecs ;; deps) deps ;; clone) clone ;; sync) sync ;; build) build ;; session) session ;;
   reef) SRC=$SRC "$HERE/reef-fedora.sh" update ;;
-  all) prep; deps; clone; build; session
-       if [[ $WITH_REEF == 1 ]]; then SRC=$SRC "$HERE/reef-fedora.sh" update; fi ;;
-  *) sed -n '2,32p' "$0"; exit 1 ;;
+  all) prep; deps; clone; build
+       if [[ $WITH_REEF == 1 ]]; then SRC=$SRC "$HERE/reef-fedora.sh" update; fi
+       session ;;
+  *) sed -n '2,34p' "$0"; exit 1 ;;
 esac

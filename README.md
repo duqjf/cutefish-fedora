@@ -39,8 +39,10 @@ Sem a fedora-reinstall, antes do build entram só o RPM Fusion e o FFmpeg comple
 | `codecs` | Ativa o RPM Fusion e o OpenH264, atualiza o sistema e troca o `ffmpeg-free` pelo FFmpeg completo, com VA-API e os drivers Intel quando há GPU Intel. |
 | `deps` | Instala as ferramentas de build, as bibliotecas (por módulo pkg-config) e os serviços de que a sessão precisa: NetworkManager, Bluetooth, PipeWire, portais, polkit etc. |
 | `clone` | Clona ou atualiza os repositórios em `$SRC`. Com o Reef, fixa o `cutefish-toolkit` no commit do nightly do Debian. Baixa o Skia e o PDFium nas revisões fixadas. |
-| `sync` | Atualiza tudo e faz rebase da branch de cada fork sobre o upstream. Com `PUSH=1`, envia as branches para os forks. |
+| `sync` | Atualiza os repositórios, faz rebase da branch de cada fork sobre o upstream e atualiza o Skia e o PDFium nas revisões fixadas pelo toolkit e pelo framework. Com `PUSH=1`, envia as branches para os forks. |
 | `build` | Compila e instala em `/usr` na ordem do `docs/building.md`, mais o clock, o disk-utility e o computer-use. O computer-use é registrado no Claude Code, se ele estiver instalado. Grava o PAM do login e restaura os rótulos do SELinux. |
+| `check` | Confere o authselect, os quatro arquivos PAM do Cutefish e os executáveis da sessão, sem alterar o sistema. |
+| `pam` | Reinstala os modelos locais de login e desbloqueio, sem recompilar nem reiniciar a sessão. Com `WITH_DM=0`, só modifica o desbloqueio. |
 | `session` | Ativa os serviços, cria `/Applications` (grupo `wheel`) e o target de sessão dos portais. Configura o login (`cutefish-dm` ou SDDM) e põe o boot em modo gráfico. |
 | `reef` | Gera e instala o RPM do Reef (`reef-fedora.sh package` e `install`). |
 | `all` | `prep`, `deps`, `clone`, `build`, `session` e `reef`, nessa ordem. |
@@ -60,6 +62,21 @@ Variáveis:
 | `JOBS` | `nproc` | Compilações em paralelo. |
 | `HIBERNATE` | `0` | Com `1`, o `prep` ativa a hibernação. |
 | `REINSTALL_DIR` | `../fedora-reinstall` | Pasta com o `comum.sh` e as `configs/` que o `prep` usa. |
+
+## Recuperar o login no Fedora
+
+Se a tela de login ficar reiniciando, entre em outro terminal com **Ctrl+Alt+F3** e faça login. Na raiz deste repositório, rode:
+
+```bash
+./cutefish-fedora/cutefish-fedora-build.sh pam
+./cutefish-fedora/cutefish-fedora-build.sh check
+```
+
+Se a verificação passar e não houver sessão gráfica com trabalho aberto, use `sudo systemctl restart cutefish-dm.service`. Isso encerra as sessões do gerenciador. Se o authselect falhar, o reparo para sem trocar a política global.
+
+Use o comando `build` deste projeto para atualizar o compositor e o gerenciador de login. Um `sudo cmake --install` direto pode reinstalar o PAM do Debian. O script instala esses componentes em uma pasta temporária e usa os [modelos do Fedora](cutefish-fedora/pam.d/) para substituir somente os arquivos PAM do Cutefish. Guarde uma cópia de eventuais personalizações antes de rodar `build`, `session` ou `pam`.
+
+A reinstalação de programas no Fedora preserva o bootloader por padrão. A migração opcional está descrita no [guia de reinstalação](fedora-reinstall/README.md).
 
 ## `cutefish-fedora/reef-fedora.sh`
 
