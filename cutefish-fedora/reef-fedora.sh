@@ -25,6 +25,7 @@ HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SRC=${SRC:-$HOME/cutefish}
 WORK=${WORK:-$SRC/reef-rpm}
 REPO_DIR=/var/lib/cutefish-local-repo
+REEF_RELEASE=2.fedora
 ICU_VER=76.1
 ICU_TGZ=icu4c-76_1-src.tgz
 ICU_URL=https://github.com/unicode-org/icu/releases/download/release-76-1/$ICU_TGZ
@@ -227,6 +228,12 @@ fix_sonames() {
   local root=$1 line lib file
   while read -r lib file; do
     case $lib in
+      libbz2.so.1.0)
+        # O Debian e o Fedora usam SONAMEs diferentes para a mesma API do bzip2.
+        if [[ -e /usr/lib64/libbz2.so.1 ]]; then
+          patchelf --replace-needed libbz2.so.1.0 libbz2.so.1 "$root$file"
+          echo "  $file: libbz2.so.1.0 -> libbz2.so.1"
+        fi ;;
       libxml2.so.2)
         if /usr/sbin/ldconfig -p | grep -q 'libxml2.so.16 '; then
           patchelf --replace-needed libxml2.so.2 libxml2.so.16 "$root$file"
@@ -302,7 +309,7 @@ write_spec() {  # reef_ver webkit_ver webkit_rel
 
 Name:           cutefish-reef
 Version:        $1
-Release:        1.fedora%{?dist}
+Release:        $REEF_RELEASE%{?dist}
 Summary:        Cutefish Reef: roda apps do Mac no desktop Cutefish
 License:        BSD-3-Clause AND Apache-2.0 AND APSL-2.0 AND MIT AND ISC AND TCL AND Unicode-3.0
 URL:            https://cutefish.org/reef
@@ -399,7 +406,7 @@ nightly_vr() {
   local rv wv
   rv=$(py pick "$WORK/index/reef/Packages" cutefish-reef | head -1)
   wv=$(py pick "$WORK/index/debian/Packages" cutefish-webkit | head -1)
-  printf '%s-1.fedora\n%s-%s.fedora\n' "$rv" "${wv%-*}" "${wv##*-}"
+  printf '%s-%s\n%s-%s.fedora\n' "$rv" "$REEF_RELEASE" "${wv%-*}" "${wv##*-}"
 }
 
 # Só gera e instala os RPMs se o nightly tiver Reef ou WebKit diferente do instalado.
